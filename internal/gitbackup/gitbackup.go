@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -24,6 +25,16 @@ const (
 
 	defaultDebounce       = 2 * time.Second
 	defaultResyncInterval = 10 * time.Minute
+
+	// pushRetryDelay is how long the backups that follow a change wait
+	// after a failed push before they push again. They are still
+	// committed meanwhile, and the periodic resync always tries.
+	pushRetryDelay = time.Minute
+
+	// staleLockAge is how old Git's index lock must be to count as left
+	// behind by a command that was interrupted, such as by a power cut.
+	// Every git command baky runs takes much less than this.
+	staleLockAge = 10 * time.Minute
 )
 
 // Watch maps a directory to watch to a folder inside the repository
@@ -71,6 +82,9 @@ type Backuper struct {
 	warnedNoRemote bool
 	warned         map[string]bool // warnings already logged
 	now            func() time.Time
+
+	pushRetryAt time.Time // set after a failed push: see pushRetryDelay
+	indexLock   string    // Git's index lock file, see removeStaleLock
 }
 
 // New validates the options and returns a Backuper ready to run
@@ -109,7 +123,12 @@ func New(opts Options) (*Backuper, error) {
 		}
 	}
 
-	return &Backuper{opts: opts, now: time.Now, warned: map[string]bool{}}, nil
+	indexLock, err := indexLockPath(opts.RepoDir)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Backuper{opts: opts, now: time.Now, warned: map[string]bool{}, indexLock: indexLock}, nil
 }
 
 func (b *Backuper) logf(level, format string, args ...any) {
@@ -127,11 +146,20 @@ func (b *Backuper) SyncAll() int {
 	return commits
 }
 
-// Sync backs up one watched directory and pushes the result. It returns
-// the number of commits created.
+// Sync backs up one watched directory and pushes the result, unless a
+// push failed less than pushRetryDelay ago. It returns the number of
+// commits created.
 func (b *Backuper) Sync(w Watch) int {
 	commits := b.syncWatch(w)
-	b.Push()
+
+	b.mu.Lock()
+	waiting := b.now().Before(b.pushRetryAt)
+	b.mu.Unlock()
+	// While the network is down, a push on every change would only hold
+	// up the next backup: the commits wait for the retry or the resync
+	if !waiting {
+		b.Push()
+	}
 	return commits
 }
 
@@ -140,6 +168,8 @@ func (b *Backuper) Sync(w Watch) int {
 func (b *Backuper) syncWatch(w Watch) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
+	b.removeStaleLock()
 
 	dest := filepath.Join(b.opts.RepoDir, w.Dest)
 	// A file that cannot be read is reported once, not on every sync
@@ -218,11 +248,30 @@ func (b *Backuper) Push() bool {
 	}
 
 	if err := push(b.opts.RepoDir, b.opts.Branch); err != nil {
+		b.pushRetryAt = b.now().Add(pushRetryDelay)
 		b.logf(logging.Error, "Push failed. Local commits are saved and will be retried: %v", err)
 		return false
 	}
+	b.pushRetryAt = time.Time{}
 	b.logf(logging.Info, "Push succeeded.")
 	return true
+}
+
+// removeStaleLock deletes Git's index lock when it was left behind by a
+// git command that was interrupted, such as by a power cut or SIGKILL.
+// While it exists, every commit fails. A recent lock may belong to a git
+// command that is still running, so it is left alone. The caller must
+// hold b.mu.
+func (b *Backuper) removeStaleLock() {
+	info, err := os.Stat(b.indexLock)
+	if err != nil || b.now().Sub(info.ModTime()) < staleLockAge {
+		return
+	}
+	if err := os.Remove(b.indexLock); err != nil {
+		b.logf(logging.Error, "Could not remove the stale Git lock %s: %v", b.indexLock, err)
+		return
+	}
+	b.logf(logging.Warn, "Removed a stale Git lock left by an interrupted git command: %s", b.indexLock)
 }
 
 // Run backs up everything once, then watches the directories and backs up

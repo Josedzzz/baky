@@ -1,7 +1,6 @@
 package gitbackup
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -20,10 +19,10 @@ const (
 	// legacyInvalidMarker is the marker of commits made before the
 	// messages were translated to English
 	legacyInvalidMarker = "[validación fallida]"
-
-	// hookTimeout bounds a validation or apply command
-	hookTimeout = 5 * time.Minute
 )
+
+// hookTimeout bounds a validation or apply command
+var hookTimeout = 5 * time.Minute
 
 // ValidateHook checks that a hook command can be used: it must name the
 // directory it works on. An empty command means "no hook" and is valid.
@@ -54,16 +53,19 @@ var runHook = func(command, dir string) (string, error) {
 		args[i] = strings.ReplaceAll(args[i], dirPlaceholder, dir)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
-	defer cancel()
-
-	out, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
-	output := strings.TrimSpace(string(out))
+	res, err := runCommand(runOptions{Timeout: hookTimeout, Combined: true}, args[0], args[1:]...)
+	output := ""
+	if res.Stdout != nil {
+		output = strings.TrimSpace(res.Stdout.String())
+	}
 
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
 		return output, nil
+	case errors.Is(err, errTimedOut):
+		// A command that never answered gave no verdict on the configuration
+		return output, fmt.Errorf("%w %q: %v", errHookNotRun, args[0], err)
 	case errors.As(err, &exitErr):
 		// The command ran and rejected the configuration
 		return output, fmt.Errorf("%s exited with an error (code %d)", args[0], exitErr.ExitCode())

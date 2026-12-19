@@ -1,11 +1,9 @@
 package gitbackup
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -13,29 +11,63 @@ import (
 
 // gitTimeout bounds every git command, so a hung network operation
 // cannot block the daemon forever
-const gitTimeout = 2 * time.Minute
+var gitTimeout = 2 * time.Minute
+
+// defaultSSHCommand is the ssh used to push when the user has not chosen
+// one. BatchMode never waits for a password or a host key confirmation;
+// the timeouts notice a network that is down, or a connection that died,
+// in seconds rather than minutes.
+const defaultSSHCommand = "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
 
 // git runs a git command inside repoDir and returns its standard output
 func git(repoDir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
+	return gitWithEnv(nil, repoDir, args...)
+}
 
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repoDir}, args...)...)
+// gitWithEnv is git with extra environment variables
+func gitWithEnv(extraEnv []string, repoDir string, args ...string) (string, error) {
 	// Never wait for a password or passphrase: there is nobody to type it
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	env = append(env, extraEnv...)
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(stderr.String())
+	res, err := runCommand(runOptions{Timeout: gitTimeout, Env: env}, "git", append([]string{"-C", repoDir}, args...)...)
+	if err != nil {
+		detail := ""
+		if res.Stderr != nil {
+			detail = strings.TrimSpace(res.Stderr.String())
+		}
 		if detail == "" {
 			detail = err.Error()
 		}
 		return "", fmt.Errorf("git %s: %s", args[0], detail)
 	}
-	return stdout.String(), nil
+	return res.Stdout.String(), nil
+}
+
+// sshEnv returns the environment that makes a push use defaultSSHCommand,
+// or nothing when the user already chose how Git runs ssh
+func sshEnv(repoDir string) []string {
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return nil
+	}
+	if out, err := git(repoDir, "config", "--get", "core.sshCommand"); err == nil && strings.TrimSpace(out) != "" {
+		return nil
+	}
+	return []string{"GIT_SSH_COMMAND=" + defaultSSHCommand}
+}
+
+// indexLockPath returns the lock file Git creates while it changes the
+// index of the repository
+func indexLockPath(repoDir string) (string, error) {
+	out, err := git(repoDir, "rev-parse", "--git-path", "index.lock")
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(out)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoDir, path)
+	}
+	return path, nil
 }
 
 // IsRepo reports whether dir is the root of a Git working tree
@@ -136,7 +168,7 @@ func hasUnpushed(repoDir, branch string) bool {
 
 // push sends the local commits to the given branch of the remote
 func push(repoDir, branch string) error {
-	_, err := git(repoDir, "push", "origin", "HEAD:"+branch)
+	_, err := gitWithEnv(sshEnv(repoDir), repoDir, "push", "origin", "HEAD:"+branch)
 	return err
 }
 

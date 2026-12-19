@@ -71,7 +71,9 @@ In addition:
 
 - On startup it syncs everything: changes made while the service was stopped are not lost.
 - It ignores editor temporary files (`*.swp`, `*~`, `4913`).
-- If the push to the remote fails, the commits stay in the local repository and the push is retried.
+- If the push to the remote fails, the commits stay in the local repository and the push is retried: by the next change after a minute, and by the check that runs every 10 minutes.
+- Every Git and validation command has a time limit (2 and 5 minutes), so a network that is down or a command that hangs cannot stop the backups. When the time is up, the command and everything it started are stopped.
+- A Git lock left behind by an interrupted command, for example after a power cut, is removed once it is 10 minutes old.
 - If a watched folder stops being accessible, what was already backed up is kept.
 
 #### Keeping secrets out of the repository

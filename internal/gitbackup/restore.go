@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -252,7 +251,11 @@ func installFile(path string, content []byte) error {
 	// No permission to write there: the helper writes it as root, with the
 	// content on its standard input so it never reads a file we choose
 	if out, err := sudo(content, "-n", installHelper, path); err != nil {
-		return fmt.Errorf("no permission to write %s, and %s through sudo did not allow it: %s", path, installHelper, lastLines(out, 2))
+		detail := lastLines(out, 2)
+		if detail == "" {
+			detail = err.Error()
+		}
+		return fmt.Errorf("no permission to write %s, and %s through sudo did not allow it: %s", path, installHelper, detail)
 	}
 	return nil
 }
@@ -260,8 +263,9 @@ func installFile(path string, content []byte) error {
 // sudo runs a command through sudo with stdin as its standard input and
 // returns what it printed
 var sudo = func(stdin []byte, args ...string) (string, error) {
-	cmd := exec.Command("sudo", args...)
-	cmd.Stdin = bytes.NewReader(stdin)
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	res, err := runCommand(runOptions{Timeout: hookTimeout, Stdin: stdin, Combined: true}, "sudo", args...)
+	if res.Stdout == nil {
+		return "", err
+	}
+	return strings.TrimSpace(res.Stdout.String()), err
 }

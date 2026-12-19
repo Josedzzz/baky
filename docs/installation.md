@@ -39,6 +39,8 @@ git clone git@github.com:MiguelFVasquez/grid-config-data.git ~/grid-config-data
 
 Use the SSH address (`git@github.com:...`), not the HTTPS one: the service cannot type a password.
 
+baky pushes with `ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, so a push never waits for a prompt and notices a dead connection within a minute. If the clone sets its own `core.sshCommand` (for example to use a deploy key), or the environment sets `GIT_SSH_COMMAND` or `GIT_SSH`, that one is used instead.
+
 Check that the user can push without being asked for anything:
 
 ```bash
@@ -156,7 +158,7 @@ After checking that baky works, the unit `/etc/systemd/system/magiti-backup.serv
 
 | Symptom | Likely cause |
 |---|---|
-| The log shows `Push failed` | The service user has no SSH access to the remote, or the clone uses an HTTPS address. The commits are kept and the push is retried. |
+| The log shows `Push failed` | The service user has no SSH access to the remote, or the clone uses an HTTPS address. The commits are kept and the push is retried. `timed out` means the remote did not answer: check the network. |
 | `Config backup disabled: ... is not a valid Git repository` | The configured path is not a Git clone. Fix it in *Repository*. |
 | A change shows up as `[validation failed]` | The saved configuration does not pass the validation command. The log and the commit include the error. If the error comes from `sudo`, the passwordless permission is missing. |
 | `Watched folder not accessible, skipping` | The folder does not exist or the service user cannot read it. What was already backed up is kept. |
