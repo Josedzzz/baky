@@ -84,7 +84,23 @@ In **Watched folders**, `c` on a folder sets the command that validates it and t
 | Validation | `sudo -n shorewall check {dir}` |
 | Apply | `sudo -n shorewall try {dir}` |
 
-The service user must be able to run those commands with `sudo` without a password.
+The apply command is only used when restore is turned on (see below).
+
+The service user must be able to run the validation command with `sudo` without a password. With restore off, which is the default, the validation always runs on the watched folder itself, so the sudo rule can name the exact commands:
+
+```
+grid ALL=(root) NOPASSWD: /usr/sbin/shorewall check /etc/shorewall, /usr/sbin/shorewall6 check /etc/shorewall6
+```
+
+Do not use a wildcard such as `shorewall check *`. Shorewall runs the `params` file and the extension scripts of the folder it checks as root, so letting the user check a folder of their choice is the same as letting them run any command as root.
+
+### Restoring from the history (optional)
+
+By default baky only backs up: the history shows every version and how it differs from the current file, but baky does not write it back. To put an earlier version back, press `e` on it to export it to `~/.config/baky/exports/<commit>/<folder>/<file>`, and deploy it with the tool that manages the machine. That keeps a single way of changing the machine. In the MAGITI lab that tool is `./magiti desplegar perimetro`, and baky must not be a second one (risk RL16).
+
+To let baky restore, set `"restore": true` in `config.json`. The interface does not offer it on purpose. A restore then validates the version on a temporary copy, runs the apply command on that copy and only then writes the file. Before anything runs, baky checks that it will be able to write the file, so a version is not put into service when it cannot be installed. If the write still fails after the apply command ran, the interface says the restore is incomplete: the running configuration no longer matches the file.
+
+`shorewall try {dir}` without a timeout only goes back to the previous configuration when the new one fails to start. A configuration that starts but locks you out stays in place: restoring through baky has no protection against that.
 
 To restore a file into a root-owned folder such as `/etc/shorewall`, baky also needs to write there as root. It does this only through `baky-install`, a small root-owned helper. The helper writes only inside the folders listed in `/etc/baky/restore-dirs`, keeps the file's owner and mode, and refuses symbolic links and `..` paths. Install it and list the folders that may be restored:
 
@@ -96,7 +112,7 @@ echo /etc/shorewall | sudo tee /etc/baky/restore-dirs > /dev/null
 
 `/etc/baky/restore-dirs` takes one absolute folder per line, and must stay owned by root and writable only by root. The helper checks both before writing anything. The helper uses GNU `stat` and `realpath`, which every usual Linux distribution has.
 
-If the service user is not already an administrator, the minimal rule is:
+A restore validates and applies a temporary copy, whose name changes every time, so the sudo rule needs wildcards:
 
 ```
 grid ALL=(root) NOPASSWD: /usr/sbin/shorewall check *, /usr/sbin/shorewall try *, /usr/local/sbin/baky-install
@@ -104,7 +120,7 @@ grid ALL=(root) NOPASSWD: /usr/sbin/shorewall check *, /usr/sbin/shorewall try *
 
 Do not grant `/usr/bin/install`, `cp`, `tee` or similar commands instead: with any arguments they let the user overwrite any file on the system as root.
 
-Keep in mind that `shorewall check` and `shorewall try` run as root on whatever configuration they are given, so whoever controls the service user, or can edit baky's configuration, controls the firewall. Use a dedicated account for baky and protect it like an administrator account.
+With this rule the service user is, in practice, root: it can validate or apply a folder it prepared (see above), and `baky-install` can write the scripts that Shorewall runs as root when it starts. Whoever controls the service user, or can edit baky's configuration, controls the machine. Use a dedicated account for baky, protect it like an administrator account, and keep restore off where another tool deploys the configuration.
 
 ### Keep secrets out of the repository
 

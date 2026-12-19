@@ -173,7 +173,12 @@ func TestLogsScreen(t *testing.T) {
 	assertShows(t, updated.(Model), "Commit created", "Push failed")
 }
 
-func TestRestoreConfigFromHistory(t *testing.T) {
+// historyFixture sets up a repository whose history holds two versions
+// of a watched file, rules.conf, the newest of them broken. It returns
+// the model, the path of the live file and a function that presses a key
+// and feeds the result of the command it started back into the model.
+func historyFixture(t *testing.T) (Model, string, func(Model, string) Model) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -207,7 +212,6 @@ func TestRestoreConfigFromHistory(t *testing.T) {
 	os.WriteFile(live, []byte("rule 1\nrule BROKEN\n"), 0o644)
 	backuper.SyncAll()
 
-	// run executes the command a key press returned and feeds its result back
 	run := func(m Model, key string) Model {
 		t.Helper()
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
@@ -220,6 +224,14 @@ func TestRestoreConfigFromHistory(t *testing.T) {
 		}
 		updated, _ = updated.(Model).Update(cmd())
 		return updated.(Model)
+	}
+	return m, live, run
+}
+
+func TestRestoreConfigFromHistory(t *testing.T) {
+	m, live, run := historyFixture(t)
+	if err := config.SetRestore(true); err != nil {
+		t.Fatal(err)
 	}
 
 	// Open the history from the config menu
@@ -252,6 +264,42 @@ func TestRestoreConfigFromHistory(t *testing.T) {
 	assertShows(t, m, "CHANGE HISTORY", "restored")
 	if got, _ := os.ReadFile(live); string(got) != "rule 1\nrule 2\n" {
 		t.Errorf("expected the old version to be restored, got %q", got)
+	}
+}
+
+func TestBackupOnlyExportsInsteadOfRestoring(t *testing.T) {
+	m, live, run := historyFixture(t)
+	assertShows(t, m, "Restore: off (backup only)")
+
+	m.state, m.cursor = configMenuView, 1
+	m = run(m, "enter")
+	m = press(t, m, "down")
+	m = run(m, "enter")
+	assertShows(t, m, "- rule BROKEN", "+ rule 2", "Restore is off", "e: export this version")
+
+	// r does nothing: there is no way to the confirmation
+	if m = press(t, m, "r"); m.state != configDiffView {
+		t.Fatalf("restore is off: r must do nothing, got state %v", m.state)
+	}
+
+	// e writes the version to the export folder, and leaves the file alone
+	m = run(m, "e")
+	path := filepath.Join(config.ExportDir(), m.selectedCommit.Hash, "firewall", "rules.conf")
+	assertShows(t, m, "Exported to")
+	if got, err := os.ReadFile(path); err != nil || string(got) != "rule 1\nrule 2\n" {
+		t.Errorf("expected the old version in %s, got %q (%v)", path, got, err)
+	}
+	if got, _ := os.ReadFile(live); string(got) != "rule 1\nrule BROKEN\n" {
+		t.Errorf("exporting must not change the file, got %q", got)
+	}
+
+	// The switch is read again when a restore runs: a confirmation left
+	// open when restore was turned off does nothing
+	m.state = configRestoreConfirmView
+	m = run(m, "y")
+	assertShows(t, m, "Nothing was restored", "restore is turned off")
+	if got, _ := os.ReadFile(live); string(got) != "rule 1\nrule BROKEN\n" {
+		t.Errorf("a restore with the switch off must not change the file, got %q", got)
 	}
 }
 

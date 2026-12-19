@@ -142,5 +142,9 @@ func describe(cb config.ConfigBackup) string {
 	if len(sources) > 0 {
 		watching = strings.Join(sources, ", ")
 	}
-	return fmt.Sprintf("Watched configurations: %s.", watching)
+	restore := "off (backup only)"
+	if cb.Restore {
+		restore = "on"
+	}
+	return fmt.Sprintf("Watched configurations: %s. Restore from the history: %s.", watching, restore)
 }

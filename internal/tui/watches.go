@@ -169,7 +169,11 @@ func (m Model) renderWatches(body *strings.Builder) {
 		// Hook commands of the selected folder
 		selected := m.configBackup.Watches[m.watchesCursor]
 		body.WriteString("\n" + headerStyle.Render("Validation: ") + commandOrNone(selected.Check) + "\n")
-		body.WriteString(headerStyle.Render("Apply:      ") + commandOrNone(selected.Apply) + "\n")
+		apply := commandOrNone(selected.Apply)
+		if selected.Apply != "" && !m.configBackup.Restore {
+			apply += mutedStyle.Render(" (not used: restore is off)")
+		}
+		body.WriteString(headerStyle.Render("Apply:      ") + apply + "\n")
 		body.WriteString(headerStyle.Render("Excluded:   ") + excludesOrDefault(selected.Exclude) + "\n\n")
 	}
 
@@ -317,7 +321,7 @@ func (m Model) renderWatchCommandInput(body *strings.Builder) {
 	} else {
 		body.WriteString("Step 2 of 2 - Command that applies the configuration (empty = none):\n\n")
 		body.WriteString(m.watchInput.View() + "\n\n")
-		body.WriteString(mutedStyle.Render("Only runs when a file is restored from the history, after validating\nand before writing the file.") + "\n")
+		body.WriteString(mutedStyle.Render("Only runs when a file is restored from the history, after validating\nand before writing the file. Restore is off unless config.json sets\n\"restore\": true.") + "\n")
 	}
 	body.WriteString(mutedStyle.Render("{dir} is replaced by the folder with the configuration. The command runs\nas written: if it needs privileges, it must start with \"sudo -n\".") + "\n\n")
 

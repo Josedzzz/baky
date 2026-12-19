@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,6 +30,11 @@ type configRestoredMsg struct {
 	err    error
 }
 
+type exportedMsg struct {
+	path string
+	err  error
+}
+
 // loadCommitsCmd reads the config backups recorded in the repository
 func loadCommitsCmd(repoDir string) tea.Cmd {
 	return func() tea.Msg {
@@ -52,12 +58,44 @@ func loadPreviewCmd(cb config.ConfigBackup, commit gitbackup.Commit) tea.Cmd {
 	}
 }
 
-// restoreConfigCmd writes the version being previewed to the watched file
+// restoreConfigCmd writes the version being previewed to the watched file.
+// The switch is read again first: it may have been turned off since the
+// history was opened.
 func restoreConfigCmd(preview *gitbackup.Preview) tea.Cmd {
 	return func() tea.Msg {
+		cb, err := config.GetConfigBackup()
+		if err != nil {
+			return configRestoredMsg{path: preview.LivePath, err: err}
+		}
+		if !cb.Restore {
+			return configRestoredMsg{path: preview.LivePath, err: errRestoreOff}
+		}
 		output, err := preview.Restore()
 		return configRestoredMsg{path: preview.LivePath, output: output, err: err}
 	}
+}
+
+// errRestoreOff is reported when a restore is attempted with the switch off
+var errRestoreOff = errors.New("restore is turned off in config.json")
+
+// exportCmd writes the version of the selected commit to the export folder
+func exportCmd(repoDir string, commit gitbackup.Commit) tea.Cmd {
+	return func() tea.Msg {
+		path, err := gitbackup.Export(repoDir, commit, config.ExportDir())
+		return exportedMsg{path: path, err: err}
+	}
+}
+
+// handleExported reports where the exported version was written
+func (m Model) handleExported(msg exportedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.message = "Could not export: " + msg.err.Error()
+		m.isSuccess = false
+		return m, nil
+	}
+	m.message = "Exported to " + msg.path
+	m.isSuccess = true
+	return m, nil
 }
 
 // visibleCommits is how many history entries fit on the screen
@@ -158,9 +196,15 @@ func (m Model) handlePreviewLoaded(msg previewLoadedMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// canRestore reports whether the previewed version can be written to the file
+// canRestore reports whether the previewed version can be written to the
+// file: restore is turned on and the version differs from the file
 func (m Model) canRestore() bool {
-	return m.preview != nil && m.preview.InCommit && !m.preview.Identical
+	return m.configBackup.Restore && m.preview != nil && m.preview.InCommit && !m.preview.Identical
+}
+
+// canExport reports whether the previewed commit holds a version to export
+func (m Model) canExport() bool {
+	return m.preview != nil && m.preview.InCommit
 }
 
 // handleConfigDiffUpdate handles key messages in the comparison screen
@@ -173,6 +217,12 @@ func (m Model) handleConfigDiffUpdate(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		if m.canRestore() {
 			m.state = configRestoreConfirmView
+		}
+		return m, nil
+	case "e":
+		if m.canExport() {
+			m.message = ""
+			return m, exportCmd(m.configBackup.RepoDir, m.selectedCommit)
 		}
 		return m, nil
 	}
@@ -204,6 +254,10 @@ func (m Model) handleConfigRestored(msg configRestoredMsg) (tea.Model, tea.Cmd) 
 	if msg.err != nil {
 		m.state = configDiffView
 		m.message = "Nothing was restored: " + msg.err.Error()
+		if errors.Is(msg.err, gitbackup.ErrAppliedNotInstalled) {
+			// The version is in service: saying nothing happened would be false
+			m.message = "Restore incomplete: " + msg.err.Error()
+		}
 		if msg.output != "" {
 			m.message += "\n" + lastOutputLines(msg.output, 6)
 		}
@@ -275,7 +329,7 @@ func (m Model) renderConfigHistory(body *strings.Builder) {
 	}
 
 	m.renderMessage(body)
-	body.WriteString(footerStyle.Render("↑/↓: select • enter: view changes / restore • r: refresh • esc: back"))
+	body.WriteString(footerStyle.Render("↑/↓: select • enter: view changes • r: refresh • esc: back"))
 }
 
 // renderConfigDiff renders the comparison between the current file and
@@ -313,6 +367,7 @@ func (m Model) renderConfigDiff(body *strings.Builder) {
 	case m.preview.Identical:
 		body.WriteString(headerStyle.Render("File:    ") + m.preview.LivePath + "\n\n")
 		body.WriteString(successStyle.Render("The current file already matches this version: there is nothing to restore.") + "\n")
+		footer = "e: export this version • esc: back"
 
 	default:
 		body.WriteString(headerStyle.Render("File:    ") + m.preview.LivePath + "\n\n")
@@ -324,7 +379,12 @@ func (m Model) renderConfigDiff(body *strings.Builder) {
 			diffAddedStyle.Render("+ line that comes back") + "\n\n")
 		body.WriteString(m.diffView.View() + "\n")
 		body.WriteString(statusStyle.Render(fmt.Sprintf("[%d%%]", int(m.diffView.ScrollPercent()*100))) + "\n")
-		footer = "↑/↓: scroll • pgup/pgdn: page • r: restore this version • esc: back"
+		if m.configBackup.Restore {
+			footer = "↑/↓: scroll • pgup/pgdn: page • r: restore this version • e: export • esc: back"
+		} else {
+			body.WriteString(mutedStyle.Render("Restore is off: baky only backs up. Export this version and deploy it\nwith the tool that manages this machine.") + "\n")
+			footer = "↑/↓: scroll • pgup/pgdn: page • e: export this version • esc: back"
+		}
 	}
 
 	m.renderMessage(body)

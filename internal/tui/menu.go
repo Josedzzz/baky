@@ -181,6 +181,11 @@ func (m Model) summary() string {
 		}
 	}
 
-	return fmt.Sprintf("\nRepository: %s\nWatched folders: %d\nService: %s",
-		repo, len(m.configBackup.Watches), serviceState)
+	restore := "off (backup only)"
+	if m.configBackup.Restore {
+		restore = "on"
+	}
+
+	return fmt.Sprintf("\nRepository: %s\nWatched folders: %d\nRestore: %s\nService: %s",
+		repo, len(m.configBackup.Watches), restore, serviceState)
 }

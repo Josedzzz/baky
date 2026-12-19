@@ -96,7 +96,7 @@ Each watched folder can have two optional commands, set with `c` in *Watched fol
 | Command | Example with Shorewall | When it runs |
 |---|---|---|
 | Validation | `sudo -n shorewall check {dir}` | After every detected change, and before a restore |
-| Apply | `sudo -n shorewall try {dir}` | Only when a file is restored from the history |
+| Apply | `sudo -n shorewall try {dir}` | Only when a file is restored from the history, and restore is turned on |
 
 When a change does not pass validation, baky still backs it up (the backup reflects what is on disk), but marks it: the commit ends with `[validation failed]`, stores the validator's error, shows up in red in the history and leaves a warning in the log. This way a syntax error is known a few seconds after it is saved, before anyone restarts the service.
 
@@ -104,7 +104,7 @@ baky never applies a change it detects on its own: it only validates it.
 
 The commands run exactly as written, without a shell. If they need privileges they must start with `sudo -n`, and the service user must have that permission without a password (see [docs/installation.md](docs/installation.md)).
 
-#### Restoring an earlier configuration
+#### Comparing, exporting and restoring an earlier configuration
 
 In *Config backup → Change history* each line is a backed-up change. When you pick one with `enter`, baky compares the current file with the version saved in that change and shows what restoring it would do:
 
@@ -116,12 +116,16 @@ In *Config backup → Change history* each line is a backed-up change. When you 
   -A INPUT -p tcp --dport 443 -j ACCEPT
 ```
 
-`r` restores that version, after confirmation. If the folder has validation and apply commands, the restore does not touch the real configuration until it knows it is good:
+By default baky only backs up: it does not write an earlier version back. `e` exports the version to `~/.config/baky/exports/<commit>/<folder>/<file>`, to deploy it with the tool that manages the machine. That keeps a single way of changing the machine; in the MAGITI lab it is `./magiti desplegar perimetro`.
+
+Restore is turned on with `"restore": true` in `config.json`; the interface does not offer it on purpose, and the main menu shows whether it is on. Then `r` restores the version, after confirmation. If the folder has validation and apply commands, the restore does not touch the real configuration until it knows it is good:
 
 1. It copies the folder to a temporary directory and puts the version to restore there.
 2. It runs the validation on that copy. If it fails, it stops.
-3. It runs the apply command on that copy. If it fails, it stops.
+3. It runs the apply command on that copy. If it fails, it stops. Before this step, baky checks that it will be able to write the file, so a version is never put into service when it cannot be installed.
 4. Only then does it write the file to the watched folder, keeping its owner and permissions. If the user cannot write there, it writes the file through `sudo` with the `baky-install` helper, which only writes inside the folders listed in `/etc/baky/restore-dirs`.
+
+If the file still cannot be written after the apply command ran, the interface says the restore is incomplete: the running configuration no longer matches the file. The apply command and the sudo rules a restore needs are described in [docs/installation.md](docs/installation.md).
 
 The service detects the restore and records it as one more change, so it can also be undone. If the chosen change deleted the file, it holds no version to restore: pick an earlier one.
 
@@ -145,6 +149,7 @@ Example `config.json`:
   "config_backup": {
     "repo_dir": "/home/grid/grid-config-data",
     "branch": "main",
+    "restore": false,
     "watches": [
       { "source": "/etc/openvpn", "dest": "vpn" },
       {

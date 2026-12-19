@@ -2,6 +2,7 @@ package gitbackup
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -127,6 +128,11 @@ func diffContent(currentPath string, wanted []byte) ([]textdiff.Line, error) {
 	return textdiff.Files(currentPath, tmp.Name())
 }
 
+// ErrAppliedNotInstalled is returned by Restore when the apply command
+// put the version into service but the file could not be written: the
+// running configuration no longer matches the one on disk.
+var ErrAppliedNotInstalled = errors.New("the version was applied, but the file could not be written")
+
 // Restore writes the version of the preview to the watched file and
 // returns what the hook commands printed.
 //
@@ -134,11 +140,19 @@ func diffContent(currentPath string, wanted []byte) ([]textdiff.Line, error) {
 // configuration before it is known to be good: the configuration is
 // staged in a temporary directory with the restored file, validated there
 // with the check command and put into service with the apply command.
-// Only then is the file installed. A failure at any step leaves the
-// watched directory exactly as it was.
+// Only then is the file installed.
+//
+// Whether the file can be written is checked first, so that a version is
+// not put into service when it cannot be installed afterwards. If writing
+// still fails after the apply command ran, the error wraps
+// ErrAppliedNotInstalled. Any other failure leaves the watched directory,
+// and the service, exactly as they were.
 func (p *Preview) Restore() (string, error) {
 	if !p.InCommit {
 		return "", fmt.Errorf("the commit holds no version of the file")
+	}
+	if err := checkInstallable(p.LivePath); err != nil {
+		return "", err
 	}
 
 	var output []string
@@ -167,6 +181,9 @@ func (p *Preview) Restore() (string, error) {
 	}
 
 	if err := installFile(p.LivePath, p.Content); err != nil {
+		if p.Watch.Apply != "" {
+			err = fmt.Errorf("%w to %s: %v. The running configuration no longer matches the file, and goes back to it on the next reload or reboot", ErrAppliedNotInstalled, p.LivePath, err)
+		}
 		return strings.Join(output, "\n"), err
 	}
 	return strings.Join(output, "\n"), nil
@@ -210,10 +227,47 @@ func (p *Preview) stage() (string, error) {
 	return stage, nil
 }
 
+// checkInstallable reports why installFile could not write path: the
+// folder is not writable and installHelper is missing, or sudo does not
+// allow it for path. Nothing is written.
+func checkInstallable(path string) error {
+	// The nearest folder that exists: installFile creates the rest
+	dir := filepath.Dir(path)
+	for {
+		if _, err := os.Stat(dir); err == nil || filepath.Dir(dir) == dir {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".baky-check-*")
+	if err == nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return nil
+	}
+	if !os.IsPermission(err) {
+		return fmt.Errorf("cannot write %s: %w", path, err)
+	}
+
+	if _, err := os.Stat(installHelper); err != nil {
+		return fmt.Errorf("no permission to write %s, and %s is not installed (see docs/installation.md)", path, installHelper)
+	}
+	// "sudo -l COMMAND" succeeds only when sudo would run it
+	if out, err := sudo(nil, "-n", "-l", installHelper, path); err != nil {
+		detail := lastLines(out, 2)
+		if detail == "" {
+			detail = err.Error()
+		}
+		return fmt.Errorf("no permission to write %s, and sudo does not allow %s for it: %s", path, installHelper, detail)
+	}
+	return nil
+}
+
 // installHelper is the root-owned script, installed from
 // deploy/baky-install, that writes a file the current user may not write.
 // It only writes inside the folders listed in /etc/baky/restore-dirs.
-const installHelper = "/usr/local/sbin/baky-install"
+var installHelper = "/usr/local/sbin/baky-install"
 
 // installFile replaces the file at path with content in one step, so it
 // is never left half written, keeping its permissions. When the current

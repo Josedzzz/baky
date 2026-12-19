@@ -103,6 +103,12 @@ func LogPath() string {
 	return filepath.Join(filepath.Dir(Path()), LogFile)
 }
 
+// ExportDir returns where the interface writes the versions exported
+// from the history. It lives next to the config file.
+func ExportDir() string {
+	return filepath.Join(filepath.Dir(Path()), "exports")
+}
+
 // Warning returns a message when the config file could not be read and
 // was set aside, or an empty string when everything loaded normally.
 func Warning() string {

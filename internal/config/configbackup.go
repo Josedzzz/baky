@@ -122,6 +122,14 @@ type ConfigBackup struct {
 	RepoDir string        `json:"repo_dir"`
 	Branch  string        `json:"branch"`
 	Watches []WatchConfig `json:"watches"`
+
+	// Restore lets the interface write an earlier version of a file back
+	// into a watched folder, through the check and apply commands. It is
+	// off by default: baky only backs up, and changes reach the machine
+	// through its deployment tool, so there is one way to change it. It
+	// is always written to the file, so the switch is easy to find, and
+	// the interface does not offer it on purpose.
+	Restore bool `json:"restore"`
 }
 
 // destNamePattern keeps destination folders to one safe path element
@@ -162,6 +170,16 @@ func SaveConfigRepo(repoDir string) error {
 		if cfg.ConfigBackup.Branch == "" {
 			cfg.ConfigBackup.Branch = DefaultBranch
 		}
+		return nil
+	})
+}
+
+// SetRestore turns the restore of earlier versions on or off. The
+// interface does not call it: enabling restore is a deliberate change to
+// config.json.
+func SetRestore(enabled bool) error {
+	return update(func(cfg *Config) error {
+		cfg.ConfigBackup.Restore = enabled
 		return nil
 	})
 }

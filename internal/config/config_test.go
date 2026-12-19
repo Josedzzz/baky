@@ -248,3 +248,28 @@ func TestWatchExcludes(t *testing.T) {
 		t.Errorf("expected the excludes to be removed: %+v", cb.Watches[0].Exclude)
 	}
 }
+
+func TestRestoreIsOffUnlessTurnedOn(t *testing.T) {
+	path := useTempConfig(t)
+
+	// A config written before the switch existed: backup only
+	os.WriteFile(path, []byte(`{"config_backup": {"repo_dir": "/srv/config", "watches": []}}`), 0o600)
+	if cb, err := GetConfigBackup(); err != nil || cb.Restore {
+		t.Fatalf("expected restore to be off by default, got %v (%v)", cb.Restore, err)
+	}
+
+	// The switch is written to the file, so it is easy to find
+	if err := SaveConfigRepo("/srv/config"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"restore": false`) {
+		t.Errorf("expected the switch in the file, got:\n%s", data)
+	}
+
+	if err := SetRestore(true); err != nil {
+		t.Fatal(err)
+	}
+	if cb, _ := GetConfigBackup(); !cb.Restore {
+		t.Errorf("expected restore to be on after SetRestore(true)")
+	}
+}

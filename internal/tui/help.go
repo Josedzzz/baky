@@ -25,7 +25,8 @@ var helpSections = []struct {
 		{"x", "set the files of a folder that are not backed up"},
 		{"e / t", "edit or test the repository"},
 		{"enter", "in the history: compare the current file with that version"},
-		{"r", "refresh the history / restore the compared version"},
+		{"r", "refresh the history / restore the compared version (if on)"},
+		{"e", "export the compared version to a file"},
 	}},
 	{"Service", [][2]string{
 		{"s / x / r", "start, stop or restart the service"},
